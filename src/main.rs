@@ -12,6 +12,8 @@ use tower_http::cors::CorsLayer;
 
 lazy_static! {
     static ref ALL_USERS: RwLock<Vec<User>> = RwLock::new(generate_users(5040));
+    static ref ALL_RAZONES_SOCIALES: RwLock<Vec<RazonSocial>> =
+        RwLock::new(generate_razones_sociales(341));
 }
 
 fn generate_users(count: usize) -> Vec<User> {
@@ -107,6 +109,8 @@ fn generate_users(count: usize) -> Vec<User> {
 #[tokio::main]
 async fn main() {
     let _ = &*ALL_USERS;
+    let _ = &*ALL_RAZONES_SOCIALES;
+
     let cors = CorsLayer::new()
         .allow_origin(tower_http::cors::Any)
         .allow_methods(tower_http::cors::Any)
@@ -122,6 +126,7 @@ async fn main() {
             put(update_user).delete(delete_user),
         )
         .route("/api/v1/profiles/active", get(get_user_profiles))
+        .route("/api/v1/razones-sociales", get(get_razones_sociales))
         .layer(cors);
     println!("🚀 Servidor corriendo en http://localhost:3000");
 
@@ -792,4 +797,216 @@ async fn get_user_profiles() -> Json<Value> {
       "active": true
     }
       ]))
+}
+
+// Estructura para Razón Social
+#[derive(Serialize, Deserialize, Clone)]
+struct RazonSocial {
+    id: i32,
+    #[serde(rename = "razonSocial")]
+    razon_social: String,
+    #[serde(rename = "nombreComercial")]
+    nombre_comercial: String,
+    rfc: String,
+    descripcion: String,
+    #[serde(rename = "contactoEmail")]
+    contacto_email: String,
+    #[serde(rename = "contactoTelefono")]
+    contacto_telefono: String,
+    active: bool,
+}
+
+// Respuesta paginada para Razones Sociales
+#[derive(Serialize)]
+struct RazonSocialPageResponse {
+    #[serde(rename = "totalElements")]
+    total_elements: usize,
+    #[serde(rename = "totalPages")]
+    total_pages: usize,
+    pageable: Pageable,
+    size: usize,
+    content: Vec<RazonSocial>,
+    number: usize,
+    sort: Sort,
+    #[serde(rename = "numberOfElements")]
+    number_of_elements: usize,
+    first: bool,
+    last: bool,
+    empty: bool,
+}
+
+// Función para generar razones sociales aleatorias
+fn generate_razones_sociales(count: usize) -> Vec<RazonSocial> {
+    let mut rng = rand::thread_rng();
+
+    let tipos_empresa = vec![
+        "S.A. de C.V.",
+        "S. de R.L.",
+        "S.C.",
+        "S.A.",
+        "S.P.R. de R.L.",
+    ];
+    let sectores = vec![
+        "Tecnología",
+        "Construcción",
+        "Alimentos",
+        "Servicios",
+        "Manufactura",
+        "Comercio",
+        "Consultoría",
+        "Logística",
+        "Textil",
+        "Automotriz",
+    ];
+    let nombres_comerciales = vec![
+        "TechCorp",
+        "BuildPro",
+        "FoodMax",
+        "ServPlus",
+        "ManufactX",
+        "ComercialMX",
+        "ConsultGroup",
+        "LogiExpress",
+        "TextilPro",
+        "AutoParts",
+    ];
+
+    let mut razones_sociales = Vec::new();
+
+    println!("🔄 Generando {} razones sociales en memoria...", count);
+
+    for i in 0..count {
+        let nombre = nombres_comerciales[rng.gen_range(0..nombres_comerciales.len())];
+        let sector = sectores[rng.gen_range(0..sectores.len())];
+        let tipo = tipos_empresa[rng.gen_range(0..tipos_empresa.len())];
+
+        // Generar RFC realista (13 caracteres)
+        let rfc = format!(
+            "{}{}{}",
+            (b'A' + rng.gen_range(0..26)) as char,
+            (b'A' + rng.gen_range(0..26)) as char,
+            format!("{:011}", rng.gen_range(100000000..999999999))
+        );
+
+        let razon_social = RazonSocial {
+            id: (i + 1) as i32,
+            razon_social: format!("{} {} {}", nombre, sector, tipo),
+            nombre_comercial: nombre.to_string(),
+            rfc: rfc[..13].to_string(),
+            descripcion: format!(
+                "Empresa especializada en {} con presencia nacional",
+                sector.to_lowercase()
+            ),
+            contacto_email: format!("contacto@{}.com.mx", nombre.to_lowercase()),
+            contacto_telefono: format!(
+                "+52 55 {} {}",
+                rng.gen_range(1000..9999),
+                rng.gen_range(1000..9999)
+            ),
+            active: rng.gen_bool(0.9),
+        };
+
+        razones_sociales.push(razon_social);
+    }
+
+    println!(
+        "✅ {} razones sociales generadas exitosamente",
+        razones_sociales.len()
+    );
+    razones_sociales
+}
+
+// Endpoint GET para razones sociales paginado
+async fn get_razones_sociales(
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<RazonSocialPageResponse>, StatusCode> {
+    let razones_guard = ALL_RAZONES_SOCIALES
+        .read()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    // Clonar todas las razones sociales de la memoria
+    let mut all_razones = razones_guard.clone();
+
+    // Ordenar según parámetros
+    match params.sort_by.as_str() {
+        "id" => {
+            if params.direction == "desc" {
+                all_razones.sort_by(|a, b| b.id.cmp(&a.id));
+            } else {
+                all_razones.sort_by(|a, b| a.id.cmp(&b.id));
+            }
+        }
+        "razonSocial" => {
+            if params.direction == "desc" {
+                all_razones.sort_by(|a, b| b.razon_social.cmp(&a.razon_social));
+            } else {
+                all_razones.sort_by(|a, b| a.razon_social.cmp(&b.razon_social));
+            }
+        }
+        "nombreComercial" => {
+            if params.direction == "desc" {
+                all_razones.sort_by(|a, b| b.nombre_comercial.cmp(&a.nombre_comercial));
+            } else {
+                all_razones.sort_by(|a, b| a.nombre_comercial.cmp(&b.nombre_comercial));
+            }
+        }
+        "rfc" => {
+            if params.direction == "desc" {
+                all_razones.sort_by(|a, b| b.rfc.cmp(&a.rfc));
+            } else {
+                all_razones.sort_by(|a, b| a.rfc.cmp(&b.rfc));
+            }
+        }
+        _ => {
+            all_razones.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+    }
+
+    // Calcular paginación
+    let total_elements = all_razones.len();
+    let total_pages = (total_elements + params.size - 1) / params.size;
+    let start = params.page * params.size;
+    let end = std::cmp::min(start + params.size, total_elements);
+
+    let content = if start < total_elements {
+        all_razones[start..end].to_vec()
+    } else {
+        Vec::new()
+    };
+
+    let number_of_elements = content.len();
+    let is_first = params.page == 0;
+    let is_last = params.page >= total_pages.saturating_sub(1);
+    let is_empty = content.is_empty();
+
+    let response = RazonSocialPageResponse {
+        total_elements,
+        total_pages,
+        pageable: Pageable {
+            paged: true,
+            page_number: params.page,
+            page_size: params.size,
+            unpaged: false,
+            offset: start,
+            sort: Sort {
+                sorted: !params.sort_by.is_empty(),
+                unsorted: params.sort_by.is_empty(),
+                empty: params.sort_by.is_empty(),
+            },
+        },
+        size: params.size,
+        content,
+        number: params.page,
+        sort: Sort {
+            sorted: !params.sort_by.is_empty(),
+            unsorted: params.sort_by.is_empty(),
+            empty: params.sort_by.is_empty(),
+        },
+        number_of_elements,
+        first: is_first,
+        last: is_last,
+        empty: is_empty,
+    };
+
+    Ok(Json(response))
 }
